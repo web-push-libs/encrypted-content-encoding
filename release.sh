@@ -71,6 +71,7 @@ fi
 # Build and validate both packages before publishing either of them.
 pushd "$root"/nodejs
 npm ci
+npm run build
 npm test
 npm pack --dry-run  # "prepack" builds the TypeScript declarations
 popd
