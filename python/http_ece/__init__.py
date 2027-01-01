@@ -215,6 +215,8 @@ def decrypt(
 
         """
         id_len = struct.unpack("!B", content[20:21])[0]
+        if len(content) < 21 + id_len:
+            raise ECEException("keyid is truncated")
         return {
             "salt": content[:16],
             "rs": struct.unpack("!L", content[16:20])[0],
@@ -291,12 +293,18 @@ def decrypt(
         chunk += 16  # account for tags in old versions
         if len(content) % chunk == 0:
             raise ECEException("Message truncated")
+    elif not content:
+        # no records means that there is no tag to check
+        raise ECEException("Message truncated")
 
     result = b""
     counter = 0
     try:
         for i in list(range(0, len(content), chunk)):
-            data = decrypt_record(key_, nonce_, counter, content[i : i + chunk])
+            record = content[i : i + chunk]
+            if len(record) < versions[version]["pad"] + TAG_LENGTH:
+                raise ECEException("Message truncated")
+            data = decrypt_record(key_, nonce_, counter, record)
             if version == "aes128gcm":
                 last = (i + chunk) >= len(content)
                 result += unpad(data, last)
@@ -406,7 +414,8 @@ def encrypt(
     overhead = versions[version]["pad"]
     if version == "aes128gcm":
         overhead += 16
-        end = len(content)
+        # empty content still needs a record, so that there is a tag to check
+        end = max(len(content), 1)
     else:
         end = len(content) + 1
     if rs <= overhead:

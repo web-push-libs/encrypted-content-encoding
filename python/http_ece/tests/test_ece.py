@@ -180,6 +180,62 @@ class TestEceChecking(unittest.TestCase):
                 key=self.m_key,
             )
 
+    def test_decrypt_truncated_keyid(self):
+        header = os.urandom(16) + struct.pack("!L", 4096) + b"\x05" + b"abcd"
+        with pytest.raises(ECEException, match="Could not parse the content header"):
+            ece.decrypt(
+                header,
+                version="aes128gcm",
+                key=self.m_key,
+            )
+
+    def test_decrypt_header_only(self):
+        for keyid in (None, "valid"):
+            encrypted = ece.encrypt(
+                self.m_input,
+                version="aes128gcm",
+                key=self.m_key,
+                keyid=keyid,
+            )
+            with pytest.raises(ECEException, match="Message truncated"):
+                ece.decrypt(
+                    encrypted[: 21 + len(keyid or "")],
+                    version="aes128gcm",
+                    key=self.m_key,
+                )
+
+    def test_decrypt_short_record(self):
+        for version, overhead in (("aes128gcm", 17), ("aesgcm", 18), ("aesgcm128", 17)):
+            salt = os.urandom(16)
+            header = b""
+            if version == "aes128gcm":
+                header = salt + struct.pack("!L", 4096) + b"\0"
+            for length in range(1, overhead):
+                with pytest.raises(ECEException, match="Message truncated"):
+                    ece.decrypt(
+                        header + os.urandom(length),
+                        version=version,
+                        salt=salt,
+                        key=self.m_key,
+                    )
+
+    def test_encrypt_empty(self):
+        encrypted = ece.encrypt(b"", version="aes128gcm", key=self.m_key)
+        # header, delimiter and tag
+        assert len(encrypted) == 21 + 1 + 16
+        assert ece.decrypt(encrypted, version="aes128gcm", key=self.m_key) == b""
+        with pytest.raises(ECEException, match="Decryption error"):
+            ece.decrypt(encrypted, version="aes128gcm", key=os.urandom(16))
+
+    def test_empty_matches_node(self):
+        # made by nodejs/ece.js
+        encrypted = b64d("AgICAgICAgICAgICAgICAgAAEAAASzgswDlIpke5Hlt8BsV1UHw")
+        key = b"\x01" * 16
+        assert ece.decrypt(encrypted, version="aes128gcm", key=key) == b""
+        assert encrypted == ece.encrypt(
+            b"", version="aes128gcm", key=key, salt=b"\x02" * 16
+        )
+
     def test_encrypt_long_keyid(self):
         with pytest.raises(ECEException, match="keyid is too long"):
             ece.encrypt(
